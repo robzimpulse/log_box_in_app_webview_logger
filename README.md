@@ -17,7 +17,7 @@ dependencies:
   log_box_in_app_webview_logger:
     git:
       url: https://github.com/robzimpulse/log_box_in_app_webview_logger.git
-      ref: v0.0.1
+      ref: v0.0.2
 ```
 
 ## Development

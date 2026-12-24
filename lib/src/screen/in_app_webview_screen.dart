@@ -166,10 +166,10 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
                     final url = await webViewController?.getUrl();
                     if (_stopped) return;
 
-                    widget.onTapSnapshot?.call(
-                      url.toString(),
-                      await webViewController?.getHtml(),
-                    );
+                    final html = await webViewController?.getHtml();
+                    if (_stopped) return;
+
+                    widget.onTapSnapshot?.call(url.toString(), html);
                   },
             icon: const Icon(Icons.camera_alt),
           ),

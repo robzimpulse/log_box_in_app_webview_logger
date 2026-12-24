@@ -648,6 +648,25 @@ void main() {
       verifyNever(() => mockController.getHtml());
     });
 
+    testWidgets('drops a snapshot that waits for the HTML', (tester) async {
+      final html = Completer<String?>();
+      when(() => mockController.getHtml()).thenAnswer((_) => html.future);
+      var snapshots = 0;
+      await tester.pumpWidget(
+        createWidget(onTapSnapshot: (_, _) => snapshots++),
+      );
+      getParams(tester).onWebViewCreated?.call(mockController);
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pump();
+      verify(() => mockController.getHtml()).called(1);
+
+      await endRenderer(tester);
+      html.complete(null);
+      await tester.pump();
+
+      expect(snapshots, 0);
+    });
+
     testWidgets('stops the startup scripts', (tester) async {
       await tester.pumpWidget(createWidget(scripts: ['a', 'b']));
       final params = getParams(tester);

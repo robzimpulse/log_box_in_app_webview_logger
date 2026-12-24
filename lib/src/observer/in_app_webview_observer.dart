@@ -148,4 +148,15 @@ class InAppWebviewObserver {
       ...?extra,
     });
   }
+
+  /// Logs that the renderer process of the web view ended (Android only).
+  ///
+  /// Call it from `InAppWebView.onRenderProcessGone`. [didCrash] is `true` when
+  /// the renderer crashed, and `false` when the system or the app ended it.
+  void onRenderProcessGone({bool? didCrash, Map<String, dynamic>? extra}) {
+    _addEvent(WebviewEvent.onRenderProcessGone, {
+      'did_crash': didCrash,
+      ...?extra,
+    });
+  }
 }

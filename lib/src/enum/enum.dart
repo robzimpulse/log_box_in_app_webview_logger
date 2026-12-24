@@ -14,4 +14,5 @@ enum WebviewEvent {
   onAjaxProgress,
   onReceivedHttpError,
   onAjaxReadyStateChange,
+  onRenderProcessGone,
 }

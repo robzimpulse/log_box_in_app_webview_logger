@@ -36,4 +36,5 @@ const _$WebviewEventEnumMap = {
   WebviewEvent.onAjaxProgress: 'onAjaxProgress',
   WebviewEvent.onReceivedHttpError: 'onReceivedHttpError',
   WebviewEvent.onAjaxReadyStateChange: 'onAjaxReadyStateChange',
+  WebviewEvent.onRenderProcessGone: 'onRenderProcessGone',
 };

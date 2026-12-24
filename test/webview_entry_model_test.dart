@@ -57,4 +57,13 @@ void main() {
       () => expect(data.error, entry2.error),
     );
   });
+
+  test('onRenderProcessGone survives a JSON round trip', () {
+    final log = WebviewEntryModelLog(event: WebviewEvent.onRenderProcessGone);
+
+    expect(
+      WebviewEntryModelLog.fromJson(log.toJson()).event,
+      WebviewEvent.onRenderProcessGone,
+    );
+  });
 }

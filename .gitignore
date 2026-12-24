@@ -30,3 +30,6 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 build/
 coverage/
+
+# Specs and plans live in OpenViking, not in git.
+/docs/

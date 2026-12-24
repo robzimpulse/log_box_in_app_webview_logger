@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -130,6 +131,14 @@ void main() {
   PlatformInAppWebViewWidgetCreationParams getParams(WidgetTester tester) {
     final webView = tester.widget<InAppWebView>(find.byType(InAppWebView));
     return (webView.platform as MockInAppWebViewWidget).params;
+  }
+
+  Future<void> endRenderer(WidgetTester tester) async {
+    getParams(tester).onRenderProcessGone!(
+      mockController,
+      RenderProcessGoneDetail(didCrash: true),
+    );
+    await tester.pump();
   }
 
   testWidgets('renders WebView and AppBar', (tester) async {
@@ -491,5 +500,195 @@ void main() {
         callback: any(named: 'callback'),
       ),
     );
+  });
+
+  group('renderer gone', () {
+    final message = find.text('This page was stopped');
+    final reload = find.text('Reload');
+
+    Key? webViewKey(WidgetTester tester) {
+      return tester.widget<InAppWebView>(find.byType(InAppWebView)).key;
+    }
+
+    VoidCallback? onPressed(WidgetTester tester, IconData icon) {
+      return tester
+          .widget<IconButton>(find.widgetWithIcon(IconButton, icon))
+          .onPressed;
+    }
+
+    testWidgets('shows the message and logs the event', (tester) async {
+      await tester.pumpWidget(createWidget());
+      getParams(tester).onWebViewCreated?.call(mockController);
+
+      await endRenderer(tester);
+
+      expect(message, findsOneWidget);
+      expect(reload, findsOneWidget);
+      expect(find.byType(InAppWebView), findsNothing);
+      verify(() => mockObserver.onRenderProcessGone(didCrash: true)).called(1);
+      verify(() => mockController.dispose()).called(1);
+    });
+
+    testWidgets('Reload builds a new web view', (tester) async {
+      await tester.pumpWidget(
+        createWidget(
+          html: '<h1>Hello</h1>',
+          headers: {'Authorization': 'Bearer test'},
+        ),
+      );
+      getParams(tester).onWebViewCreated?.call(mockController);
+      final oldKey = webViewKey(tester);
+
+      await endRenderer(tester);
+      await tester.tap(reload);
+      await tester.pump();
+
+      expect(message, findsNothing);
+      expect(webViewKey(tester), isNot(oldKey));
+      final params = getParams(tester);
+      expect(params.initialData!.data, '<h1>Hello</h1>');
+      expect(params.initialUrlRequest!.headers, {
+        'Authorization': 'Bearer test',
+      });
+    });
+
+    testWidgets('refresh builds a new web view while stopped', (tester) async {
+      await tester.pumpWidget(createWidget());
+      getParams(tester).onWebViewCreated?.call(mockController);
+      final oldKey = webViewKey(tester);
+
+      await endRenderer(tester);
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+
+      expect(message, findsNothing);
+      expect(webViewKey(tester), isNot(oldKey));
+      verifyNever(
+        () => mockController.loadUrl(urlRequest: any(named: 'urlRequest')),
+      );
+    });
+
+    testWidgets('does not reload by itself', (tester) async {
+      await tester.pumpWidget(createWidget());
+      getParams(tester).onWebViewCreated?.call(mockController);
+
+      await endRenderer(tester);
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(message, findsOneWidget);
+      expect(find.byType(InAppWebView), findsNothing);
+    });
+
+    testWidgets('again after Reload shows the message again', (tester) async {
+      await tester.pumpWidget(createWidget());
+      getParams(tester).onWebViewCreated?.call(mockController);
+
+      await endRenderer(tester);
+      await tester.tap(reload);
+      await tester.pump();
+      getParams(tester).onWebViewCreated?.call(mockController);
+      await endRenderer(tester);
+
+      expect(message, findsOneWidget);
+      verify(() => mockObserver.onRenderProcessGone(didCrash: true)).called(2);
+    });
+
+    testWidgets('disables JavaScript and snapshot until Reload', (
+      tester,
+    ) async {
+      await tester.pumpWidget(createWidget(onTapSnapshot: (_, _) {}));
+      getParams(tester).onWebViewCreated?.call(mockController);
+
+      await endRenderer(tester);
+      expect(onPressed(tester, Icons.javascript), isNull);
+      expect(onPressed(tester, Icons.camera_alt), isNull);
+
+      await tester.tap(reload);
+      await tester.pump();
+      expect(onPressed(tester, Icons.javascript), isNotNull);
+      expect(onPressed(tester, Icons.camera_alt), isNotNull);
+    });
+
+    testWidgets('open JavaScript dialog does nothing', (tester) async {
+      await tester.pumpWidget(createWidget());
+      getParams(tester).onWebViewCreated?.call(mockController);
+      await tester.tap(find.byIcon(Icons.javascript));
+      await tester.pumpAndSettle();
+
+      await endRenderer(tester);
+      tester.widget<TextField>(find.byType(TextField)).onSubmitted!('1 + 1');
+      await tester.pumpAndSettle();
+
+      verifyNever(
+        () => mockController.evaluateJavascript(source: any(named: 'source')),
+      );
+      verifyNever(
+        () => mockObserver.onRunJavascript(
+          script: any(named: 'script'),
+          extra: any(named: 'extra'),
+        ),
+      );
+    });
+
+    testWidgets('drops a snapshot in progress', (tester) async {
+      final url = Completer<WebUri?>();
+      when(() => mockController.getUrl()).thenAnswer((_) => url.future);
+      var snapshots = 0;
+      await tester.pumpWidget(
+        createWidget(onTapSnapshot: (_, _) => snapshots++),
+      );
+      getParams(tester).onWebViewCreated?.call(mockController);
+      await tester.tap(find.byIcon(Icons.camera_alt));
+
+      await endRenderer(tester);
+      url.complete(WebUri('https://example.com'));
+      await tester.pump();
+
+      expect(snapshots, 0);
+      verifyNever(() => mockController.getHtml());
+    });
+
+    testWidgets('drops a snapshot that waits for the HTML', (tester) async {
+      final html = Completer<String?>();
+      when(() => mockController.getHtml()).thenAnswer((_) => html.future);
+      var snapshots = 0;
+      await tester.pumpWidget(
+        createWidget(onTapSnapshot: (_, _) => snapshots++),
+      );
+      getParams(tester).onWebViewCreated?.call(mockController);
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pump();
+      verify(() => mockController.getHtml()).called(1);
+
+      await endRenderer(tester);
+      html.complete(null);
+      await tester.pump();
+
+      expect(snapshots, 0);
+    });
+
+    testWidgets('stops the startup scripts', (tester) async {
+      await tester.pumpWidget(createWidget(scripts: ['a', 'b']));
+      final params = getParams(tester);
+      params.onWebViewCreated?.call(mockController);
+      params.onLoadStop?.call(mockController, WebUri('https://example.com'));
+
+      await endRenderer(tester);
+      await tester.pump(const Duration(seconds: 2));
+
+      verify(() => mockController.evaluateJavascript(source: 'a')).called(1);
+      verifyNever(() => mockController.evaluateJavascript(source: 'b'));
+    });
+
+    testWidgets('close does not use the old controller', (tester) async {
+      await tester.pumpWidget(createWidget());
+      getParams(tester).onWebViewCreated?.call(mockController);
+
+      await endRenderer(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      expect(tester.takeException(), isNull);
+      verify(() => mockController.dispose()).called(1);
+    });
   });
 }

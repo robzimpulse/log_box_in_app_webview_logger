@@ -36,7 +36,13 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
   InAppWebViewController? webViewController;
 
   final List<String> messages = [];
-  final key = UniqueKey();
+
+  /// Identifies the current web view. It changes when the renderer ends,
+  /// because Android does not allow use of the old web view after that.
+  Key key = UniqueKey();
+
+  /// Whether the renderer ended and the page waits for a reload by the user.
+  bool _stopped = false;
 
   void _log(String message) {
     setState(() {
@@ -45,10 +51,30 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
   }
 
   void _runScripts(InAppWebViewController controller) async {
+    // Compare the key, not the controller: the plugin gives a different
+    // controller object to `onWebViewCreated` than to the other callbacks.
+    final startKey = key;
     for (final script in widget.scripts) {
+      if (key != startKey) return;
       controller.evaluateJavascript(source: script);
       await Future.delayed(Duration(seconds: 1));
     }
+  }
+
+  void _onRenderProcessGone(RenderProcessGoneDetail detail) {
+    _log('onRenderProcessGone: didCrash=${detail.didCrash}');
+    widget.observer.onRenderProcessGone(didCrash: detail.didCrash);
+
+    webViewController?.dispose();
+    webViewController = null;
+    setState(() {
+      _stopped = true;
+      key = UniqueKey();
+    });
+  }
+
+  void _reload() {
+    setState(() => _stopped = false);
   }
 
   @override
@@ -85,41 +111,47 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
       ),
       actions: [
         IconButton(
-          onPressed: () async {
-            await showDialog(
-              context: context,
-              builder: (context) {
-                return AlertDialog(
-                  title: const Text('Run JavaScript'),
-                  content: TextField(
-                    onSubmitted: (text) async {
-                      if (text.isEmpty) return;
+          onPressed: _stopped
+              ? null
+              : () async {
+                  await showDialog(
+                    context: context,
+                    builder: (context) {
+                      return AlertDialog(
+                        title: const Text('Run JavaScript'),
+                        content: TextField(
+                          onSubmitted: (text) async {
+                            final controller = webViewController;
+                            if (text.isEmpty || controller == null) return;
 
-                      final result = await webViewController
-                          ?.evaluateJavascript(source: text);
+                            final result = await controller.evaluateJavascript(
+                              source: text,
+                            );
 
-                      _log('On Run Javascript: $text - $result');
+                            _log('On Run Javascript: $text - $result');
 
-                      widget.observer.onRunJavascript(
-                        script: text,
-                        extra: {'result': result},
+                            widget.observer.onRunJavascript(
+                              script: text,
+                              extra: {'result': result},
+                            );
+                          },
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('Close'),
+                          ),
+                        ],
                       );
                     },
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Close'),
-                    ),
-                  ],
-                );
-              },
-            );
-          },
+                  );
+                },
           icon: const Icon(Icons.javascript),
         ),
         IconButton(
           onPressed: () {
+            if (_stopped) return _reload();
+
             webViewController?.loadUrl(
               urlRequest: URLRequest(url: WebUri.uri(widget.uri)),
             );
@@ -128,12 +160,17 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
         ),
         if (widget.onTapSnapshot != null)
           IconButton(
-            onPressed: () async {
-              widget.onTapSnapshot?.call(
-                (await webViewController?.getUrl()).toString(),
-                await webViewController?.getHtml(),
-              );
-            },
+            onPressed: _stopped
+                ? null
+                : () async {
+                    final url = await webViewController?.getUrl();
+                    if (_stopped) return;
+
+                    final html = await webViewController?.getHtml();
+                    if (_stopped) return;
+
+                    widget.onTapSnapshot?.call(url.toString(), html);
+                  },
             icon: const Icon(Icons.camera_alt),
           ),
         Builder(
@@ -145,6 +182,19 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
           },
         ),
       ],
+    );
+  }
+
+  Widget _stoppedMessage(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('This page was stopped'),
+          const SizedBox(height: 8),
+          ElevatedButton(onPressed: _reload, child: const Text('Reload')),
+        ],
+      ),
     );
   }
 
@@ -185,6 +235,9 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
         javaScriptEnabled: true,
         supportZoom: false,
       ),
+      // Without this callback, Android stops the whole app when the renderer
+      // of the web view ends.
+      onRenderProcessGone: (_, detail) => _onRenderProcessGone(detail),
       onTitleChanged: (_, name) {
         _log('On Title Change: $name');
         widget.observer.onTitleChanged(title: name);
@@ -264,7 +317,9 @@ class _InAppWebviewScreenState extends State<InAppWebviewScreen> {
         child: _drawer(context),
       ),
       appBar: _appBar(context),
-      body: SafeArea(child: _webview(context)),
+      body: SafeArea(
+        child: _stopped ? _stoppedMessage(context) : _webview(context),
+      ),
     );
   }
 }

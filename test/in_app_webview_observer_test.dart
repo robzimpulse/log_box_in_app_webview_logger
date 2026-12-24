@@ -371,6 +371,28 @@ void main() {
       ).called(1);
     });
 
+    test('onRenderProcessGone updates storage', () {
+      observer.onRenderProcessGone(didCrash: true, extra: {'key': 'value'});
+
+      verify(
+        () => mockStorage.add(
+          log: any(
+            named: 'log',
+            that: isA<WebviewEntryModel>()
+                .having(
+                  (e) => e.events.first.event,
+                  'event',
+                  WebviewEvent.onRenderProcessGone,
+                )
+                .having((e) => e.events.first.extra, 'extra', {
+                  'did_crash': true,
+                  'key': 'value',
+                }),
+          ),
+        ),
+      ).called(1);
+    });
+
     test('handles null parameters correctly', () {
       observer.onTitleChanged(title: null, extra: null);
       verify(
